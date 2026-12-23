@@ -15,13 +15,14 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Plus, Trash2, DollarSign, CreditCard, AlertTriangle, Loader2, RotateCcw } from 'lucide-react'
+import { Plus, Trash2, DollarSign, CreditCard, AlertTriangle, Loader2, RotateCcw, Pencil } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils/currency'
 import { format } from 'date-fns'
 import type { InvoiceWithDetails, Payment, InvoiceRefund } from '../../types/invoice'
 import { useAddInvoicePayment, useRemoveInvoicePayment, useRemoveInvoiceRefund } from '../../hooks/use-invoice-payments'
 import { AddPaymentDialog } from './AddPaymentDialog'
 import { AddRefundDialog } from './AddRefundDialog'
+import { EditRefundAmountDialog } from './EditRefundAmountDialog'
 
 interface InvoicePaymentsSectionProps {
     invoice: InvoiceWithDetails
@@ -32,6 +33,7 @@ export function InvoicePaymentsSection({ invoice }: InvoicePaymentsSectionProps)
     const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false)
     const [paymentToRemove, setPaymentToRemove] = useState<Payment | null>(null)
     const [refundToRemove, setRefundToRemove] = useState<InvoiceRefund | null>(null)
+    const [refundToEdit, setRefundToEdit] = useState<InvoiceRefund | null>(null)
     const [deletionReason, setDeletionReason] = useState('')
     const addPayment = useAddInvoicePayment()
     const removePayment = useRemoveInvoicePayment()
@@ -85,6 +87,11 @@ export function InvoicePaymentsSection({ invoice }: InvoicePaymentsSectionProps)
         invoice.status !== 'cancelled' &&
         invoice.status !== 'refunded'
     )
+
+    // Max for an edited refund: what was paid, minus every other active refund
+    const maxForEditedRefund = refundToEdit
+        ? Math.max(0, amountPaid - (calculatedTotalRefunded - refundToEdit.amount))
+        : 0
 
     const handleRemovePayment = (payment: Payment) => {
         setPaymentToRemove(payment)
@@ -322,15 +329,30 @@ export function InvoicePaymentsSection({ invoice }: InvoicePaymentsSectionProps)
                                                 {refund.notes && <div>{refund.notes}</div>}
                                             </div>
                                         </div>
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() => handleRemoveRefund(refund)}
-                                            disabled={removeRefund.isPending}
-                                            className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </Button>
+                                        <div className="flex items-center gap-1">
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setRefundToEdit(refund)}
+                                                disabled={removeRefund.isPending || invoice.status === 'cancelled'}
+                                                title="Edit amount"
+                                                aria-label="Edit refund amount"
+                                                className="text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-500/10"
+                                            >
+                                                <Pencil className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => handleRemoveRefund(refund)}
+                                                disabled={removeRefund.isPending}
+                                                title="Remove refund"
+                                                aria-label="Remove refund"
+                                                className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </div>
                                     </div>
                                 ))}
                             </div>
@@ -354,6 +376,14 @@ export function InvoicePaymentsSection({ invoice }: InvoicePaymentsSectionProps)
                 onClose={() => setIsRefundDialogOpen(false)}
                 invoiceNumber={invoice.invoice_number}
                 maxRefundable={maxRefundable}
+            />
+
+            {/* Edit Refund Amount Dialog */}
+            <EditRefundAmountDialog
+                refund={refundToEdit}
+                onClose={() => setRefundToEdit(null)}
+                invoiceNumber={invoice.invoice_number}
+                maxAmount={maxForEditedRefund}
             />
 
             {/* Remove Payment Confirmation Dialog */}

@@ -26,6 +26,36 @@ export async function PUT(
 
     try {
         const body = await req.json()
+
+        // Processed/reconciled entries are locked: only the status may move forward.
+        const { data: existing, error: fetchError } = await supabase
+            .from('credits_refunds')
+            .select('status')
+            .eq('id', id)
+            .eq('shop_id', shopId)
+            .single()
+        if (fetchError || !existing) {
+            return NextResponse.json(
+                { error: 'Credit/refund not found' },
+                { status: 404 }
+            )
+        }
+        const nonStatusChange = Object.keys(body ?? {}).some(
+            (k) => k !== 'status' && body[k] !== undefined
+        )
+        if (existing.status !== 'pending' && nonStatusChange) {
+            return NextResponse.json(
+                { error: `Entry is ${existing.status} and can no longer be edited` },
+                { status: 409 }
+            )
+        }
+        if (body.amount !== undefined && !(Number(body.amount) > 0)) {
+            return NextResponse.json(
+                { error: 'Amount must be greater than 0' },
+                { status: 400 }
+            )
+        }
+
         const updateData: Record<string, unknown> = {
             updated_at: new Date().toISOString(),
         }
@@ -117,6 +147,19 @@ export async function DELETE(
                 )
             }
         } else {
+            const { data: existing } = await supabase
+                .from('credits_refunds')
+                .select('status')
+                .eq('id', id)
+                .eq('shop_id', shopId)
+                .single()
+            if (existing && existing.status !== 'pending') {
+                return NextResponse.json(
+                    { error: `Entry is ${existing.status} and can no longer be archived` },
+                    { status: 409 }
+                )
+            }
+
             const { error } = await supabase
                 .from('credits_refunds')
                 .update({

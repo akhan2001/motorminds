@@ -92,6 +92,35 @@ export function useAddInvoiceRefund() {
     })
 }
 
+export function useEditInvoiceRefundAmount() {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+        mutationFn: async ({
+            invoiceNumber,
+            refundId,
+            newAmount,
+            editReason,
+        }: {
+            invoiceNumber: string
+            refundId: string
+            newAmount: number
+            editReason?: string
+        }) => {
+            return InvoiceRefundService.editRefundAmount(invoiceNumber, refundId, newAmount, editReason)
+        },
+        onSuccess: (_, variables) => {
+            queryClient.invalidateQueries({ queryKey: ['invoice', variables.invoiceNumber] })
+            queryClient.invalidateQueries({ queryKey: ['invoices'] })
+            queryClient.invalidateQueries({ queryKey: ['invoice-stats'] })
+            toast.success('Refund amount updated')
+        },
+        onError: (error: Error) => {
+            toast.error(error.message || 'Failed to update refund amount')
+        },
+    })
+}
+
 export function useRemoveInvoiceRefund() {
     const queryClient = useQueryClient()
 

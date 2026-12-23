@@ -219,6 +219,27 @@ export class CreditsRefundsService {
                 throw new Error('Credit/refund not found')
             }
 
+            // Once processed/reconciled, only the status may move forward:
+            // amounts, details and archiving are locked so reconciled totals
+            // can't change after the fact.
+            const changedKeys = Object.keys(data).filter(
+                (k) => data[k as keyof UpdateCreditRefundRequest] !== undefined
+            )
+            if (existing.status !== 'pending' && changedKeys.some((k) => k !== 'status')) {
+                throw new Error(
+                    `This entry is ${existing.status} and can no longer be edited or archived`
+                )
+            }
+            if (data.amount !== undefined && !(Number(data.amount) > 0)) {
+                throw new Error('Amount must be greater than 0')
+            }
+            if (data.reason !== undefined && !data.reason?.trim()) {
+                throw new Error('Reason is required')
+            }
+            if (data.description !== undefined && !data.description?.trim()) {
+                throw new Error('Description is required')
+            }
+
             const updateData: Record<string, unknown> = {
                 ...data,
                 updated_at: new Date().toISOString(),
@@ -259,7 +280,12 @@ export class CreditsRefundsService {
                 throw new Error(`Failed to update credit/refund: ${error.message}`)
             }
 
-            const action = data.status && data.status !== existing.status ? 'status_changed' : 'updated'
+            const action =
+                data.status && data.status !== existing.status
+                    ? 'status_changed'
+                    : data.archived === true
+                      ? 'archived'
+                      : 'updated'
             await this.createHistoryEntry(id, action, existing, updateData)
 
             return creditRefund
