@@ -73,6 +73,116 @@ export class InvoiceRefundService {
     }
 
     /**
+     * Change the amount of an existing refund.
+     * The original refund is soft-deleted (kept for audit trail) and a new
+     * refund with the corrected amount is appended, in a single write so the
+     * invoice can never be left with the refund removed but not re-issued.
+     * The new amount is capped at amount_paid minus all *other* active refunds.
+     */
+    static async editRefundAmount(
+        invoiceNumber: string,
+        refundId: string,
+        newAmount: number,
+        editReason?: string
+    ): Promise<void> {
+        if (!(newAmount > 0)) {
+            throw new Error('Refund amount must be greater than zero')
+        }
+
+        const { data: invoice, error: fetchError } = await supabase
+            .from('invoices_table')
+            .select('refunds, amount_paid, total_amount, status')
+            .eq('invoice_number', invoiceNumber)
+            .single()
+
+        if (fetchError || !invoice) {
+            throw new Error(`Invoice not found: ${invoiceNumber}`)
+        }
+
+        const currentRefunds = (invoice.refunds as InvoiceRefund[]) || []
+        const original = currentRefunds.find(r => r.id === refundId && !r.deleted)
+        if (!original) {
+            throw new Error('Refund not found or already removed')
+        }
+
+        if (Math.abs(original.amount - newAmount) < 0.005) {
+            throw new Error('New amount is the same as the current amount')
+        }
+
+        const amountPaid = Number(invoice.amount_paid) || 0
+        const otherRefunded = currentRefunds
+            .filter(r => !r.deleted && r.id !== refundId)
+            .reduce((sum, r) => sum + (r.amount || 0), 0)
+        const maxRefundable = amountPaid - otherRefunded
+
+        if ((newAmount - maxRefundable) > 0.01) {
+            throw new Error(
+                `Refund amount exceeds the refundable balance of ${maxRefundable.toFixed(2)}`
+            )
+        }
+
+        const now = new Date().toISOString()
+        const replacement: InvoiceRefund = {
+            id: crypto.randomUUID(),
+            amount: newAmount,
+            refund_method: original.refund_method,
+            refund_date: original.refund_date,
+            reason: original.reason,
+            notes: original.notes ?? null,
+            created_at: now,
+            deleted: false,
+            replaces_refund_id: original.id,
+        }
+
+        const auditNote = `Amount changed from ${original.amount.toFixed(2)} to ${newAmount.toFixed(2)}`
+        const updatedRefunds = [
+            ...currentRefunds.map(r =>
+                r.id === refundId
+                    ? {
+                        ...r,
+                        deleted: true,
+                        deleted_at: now,
+                        deletion_reason: editReason?.trim()
+                            ? `${auditNote}: ${editReason.trim()}`
+                            : auditNote,
+                        replaced_by_refund_id: replacement.id,
+                    }
+                    : r
+            ),
+            replacement,
+        ]
+
+        const newTotalRefunded = otherRefunded + newAmount
+        const totalAmount = Number(invoice.total_amount) || 0
+
+        let newStatus: string
+        if (newTotalRefunded >= amountPaid && amountPaid > 0) {
+            newStatus = 'refunded'
+        } else if (amountPaid === 0) {
+            newStatus = 'unpaid'
+        } else if (amountPaid >= totalAmount) {
+            newStatus = 'paid'
+        } else {
+            newStatus = 'partially_paid'
+        }
+
+        const { error: updateError } = await supabase
+            .from('invoices_table')
+            .update({
+                refunds: updatedRefunds,
+                total_refunded: newTotalRefunded,
+                status: newStatus,
+                updated_at: now,
+            })
+            .eq('invoice_number', invoiceNumber)
+
+        if (updateError) {
+            console.error('Error editing refund:', updateError)
+            throw new Error(`Failed to edit refund: ${updateError.message}`)
+        }
+    }
+
+    /**
      * Soft-delete a refund (keeps it for audit trail).
      * Recalculates total_refunded and status after removal.
      */

@@ -176,9 +176,12 @@ export interface InvoiceRefund {
     deleted_at?: string | null
     deleted_by?: string | null
     deletion_reason?: string | null
+    // Amount-edit links (an edit soft-deletes the old refund and appends a new one)
+    replaces_refund_id?: string | null
+    replaced_by_refund_id?: string | null
 }
 
-export type ItemType = 
+export type ItemType =
     | 'labor'
     | 'part'
     | 'expense'
